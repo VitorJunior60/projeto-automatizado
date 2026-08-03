@@ -1,0 +1,160 @@
+# =============================================================================
+# PIPELINE DE CI/CD - main.yaml
+# =============================================================================
+# Atividade: Branches do Git Flow aplicadas ao contexto de CI/CD
+#
+# Este arquivo demonstra, na prática, como os padrões de nomenclatura de
+# branches (main, develop, feature/*, refactor/*) e de commits (ex.: usando
+# tags semânticas como v1.0.0) são fundamentais para que as automações do
+# GitHub Actions saibam QUANDO e SOBRE O QUE devem rodar.
+#
+# Regras de identação (YAML):
+#   - YAML NÃO usa TAB, apenas ESPAÇOS (o padrão do GitHub Actions é 2 espaços
+#     por nível).
+#   - Cada nível de identação representa uma relação "pai -> filho" (chave ->
+#     subchave). Se a identação estiver errada, o arquivo não é interpretado
+#     corretamente (ou nem roda).
+#   - Listas em YAML são representadas com "- " (hífen + espaço), e cada item
+#     da lista deve estar na mesma coluna dos outros itens da mesma lista.
+# =============================================================================
+
+# "name" é o nome que aparece na aba "Actions" do GitHub para identificar
+# essa pipeline entre as demais que o repositório possa ter.
+name: minha-principal
+
+# -----------------------------------------------------------------------------
+# "on" define os GATILHOS (triggers/eventos) que fazem essa pipeline rodar.
+# É a peça central da automação: sem o "on", o GitHub não sabe quando executar
+# o workflow. Pode-se combinar quantos eventos forem necessários.
+# -----------------------------------------------------------------------------
+on:
+
+  # ---------------------------------------------------------------------
+  # 1) PULL REQUEST
+  # ---------------------------------------------------------------------
+  # Dispara o workflow sempre que um Pull Request é aberto, atualizado ou
+  # sofre alguma ação relacionada nas branches listadas em "branches".
+  # É essencial no Git Flow: antes de mesclar uma feature/refactor na
+  # develop ou na main, a pipeline valida o código (testes, lint, build).
+  pull_request:
+    # "types" restringe quais AÇÕES do PR disparam o workflow.
+    # Se omitido, o padrão já cobre opened, synchronize e reopened.
+    # Aqui deixamos explícito para fins didáticos.
+    types:
+      - opened          # PR foi criado
+      - synchronize      # novo commit foi enviado para a branch do PR
+      - reopened         # PR fechado foi reaberto
+
+    # "branches" filtra o workflow para rodar apenas quando o PR tem como
+    # ALVO (branch de destino) uma das branches abaixo. Segue o padrão de
+    # nomenclatura do Git Flow.
+    branches:
+      - main
+      - develop
+      - "feature/**"   # qualquer branch que comece com feature/, ex.: feature/login
+
+  # ---------------------------------------------------------------------
+  # 2) PUSH
+  # ---------------------------------------------------------------------
+  # Dispara o workflow sempre que há um "git push" para as branches ou
+  # tags configuradas abaixo. Diferente do pull_request, aqui o evento é
+  # o envio direto de commits (não depende de um PR estar aberto).
+  push:
+    # branches: mesma lógica do pull_request, mas agora refere-se à branch
+    # que RECEBEU o push, e não ao destino de um PR.
+    branches:
+      - main            # branch de produção/estável
+      - develop         # branch de integração contínua do time
+      - "feature/**"    # branches de novas funcionalidades (Git Flow)
+      - "refactor/**"   # branches dedicadas a refatorações de código
+
+    # paths: restringe o gatilho para rodar somente quando os arquivos
+    # alterados no push baterem com algum dos padrões informados. Como o
+    # projeto é em JavaScript, além dos scripts de teste em shell (.sh),
+    # também consideramos relevante qualquer alteração em arquivos .js —
+    # cobrindo tanto os testes quanto o próprio código-fonte da aplicação.
+    # Isso evita rodar a pipeline inteira para mudanças que não afetam
+    # nem os testes nem o código (ex.: alteração só na documentação).
+    paths:
+      - "testes/*.sh"   # scripts de teste em shell
+      - "**/*.js"        # qualquer arquivo JavaScript do projeto (ex.: main.js)
+
+    # tags: além de branches, o push também pode disparar o workflow
+    # quando uma TAG é criada/enviada. Isso é muito usado para workflows
+    # de release/deploy, seguindo o padrão de versionamento semântico
+    # (SemVer): v1.0.0, v1.1.0, v2.0.0 etc.
+    tags:
+      - "v1.*"          # qualquer tag que comece com "v1." (ex.: v1.0, v1.2.3)
+
+  # ---------------------------------------------------------------------
+  # 3) ISSUES
+  # ---------------------------------------------------------------------
+  # Dispara o workflow com base em atividades relacionadas a Issues do
+  # repositório (não confundir com Pull Request). Útil, por exemplo, para
+  # automações de triagem, etiquetagem automática ou notificações.
+  issues:
+    types:
+      - opened          # uma nova issue foi criada
+
+  # =====================================================================
+  # GATILHOS ADICIONAIS (pesquisados na documentação oficial do GitHub
+  # Actions: https://docs.github.com/actions/using-workflows/events-that-trigger-workflows)
+  # =====================================================================
+
+  # ---------------------------------------------------------------------
+  # 4) WORKFLOW_DISPATCH
+  # ---------------------------------------------------------------------
+  # Permite executar o workflow MANUALMENTE, clicando em "Run workflow"
+  # na aba Actions do GitHub, ou via API/CLI. Muito usado para deploys
+  # manuais ou tarefas que não devem rodar automaticamente a cada commit.
+  workflow_dispatch:
+    # "inputs" permite receber parâmetros informados pela pessoa que
+    # dispara o workflow manualmente, tornando a automação mais flexível.
+    inputs:
+      ambiente:
+        description: "Ambiente para o qual o deploy será realizado"
+        required: true
+        default: "homologacao"
+        type: choice
+        options:
+          - homologacao
+          - producao
+
+  # ---------------------------------------------------------------------
+  # 5) SCHEDULE
+  # ---------------------------------------------------------------------
+  # Dispara o workflow em horários programados, usando sintaxe de "cron".
+  # Muito usado para tarefas recorrentes: rodar testes noturnos, gerar
+  # relatórios, limpar caches, verificar dependências desatualizadas etc.
+  schedule:
+    # Formato cron: minuto hora dia-do-mês mês dia-da-semana
+    # O exemplo abaixo roda todo dia às 03:00 UTC (meia-noite em Brasília,
+    # considerando o horário padrão, sem horário de verão).
+    - cron: "0 3 * * *"
+
+  # ---------------------------------------------------------------------
+  # 6) RELEASE
+  # ---------------------------------------------------------------------
+  # Dispara o workflow quando uma release é criada/publicada/editada no
+  # GitHub. Diferente da tag do "push", esse evento é acionado pela
+  # criação formal de uma Release (com notas de versão, binários etc.),
+  # sendo o gatilho ideal para pipelines de publicação/deploy oficial.
+  release:
+    types:
+      - published       # a release foi publicada (não é apenas rascunho)
+
+  # ---------------------------------------------------------------------
+  # 7) WORKFLOW_CALL
+  # ---------------------------------------------------------------------
+  # Permite que ESTE workflow seja chamado/reutilizado por OUTRO workflow,
+  # como se fosse uma função. Isso segue boas práticas de reuso de código
+  # em pipelines (DRY - "Don't Repeat Yourself"), evitando duplicar a
+  # mesma automação em vários repositórios ou arquivos.
+  workflow_call:
+
+# =============================================================================
+# A partir daqui normalmente viriam os "jobs" (o que a pipeline efetivamente
+# EXECUTA quando um dos gatilhos acima é acionado). Conforme os requisitos
+# mínimos da atividade, este arquivo entrega a pipeline construída até a
+# definição completa e comentada dos gatilhos ("on").
+# =============================================================================
