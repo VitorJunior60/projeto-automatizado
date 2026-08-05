@@ -1,0 +1,273 @@
+# =============================================================================
+# PIPELINE DE CI/CD - jobs.yaml
+# =============================================================================
+# Atividade: JOBS do GitHub Actions aplicados ao contexto de CI/CD
+#
+# Este arquivo demonstra, na prática, como os JOBS definem O QUE a pipeline
+# efetivamente executa (lint, testes, build, segurança, deploy), a partir
+# dos gatilhos definidos no bloco "on".
+#
+# Regras de identação (YAML):
+#   - YAML NÃO usa TAB, apenas ESPAÇOS (o padrão do GitHub Actions é 2 espaços
+#     por nível).
+#   - Cada nível de identação representa uma relação "pai -> filho" (chave ->
+#     subchave). Se a identação estiver errada, o arquivo não é interpretado
+#     corretamente (ou nem roda).
+#   - Listas em YAML são representadas com "- " (hífen + espaço), e cada item
+#     da lista deve estar na mesma coluna dos outros itens da mesma lista.
+#   - Dentro de "jobs", cada job é identificado por uma CHAVE única (ex.:
+#     "build", "test", "lint"), e essa chave deve estar no mesmo nível de
+#     identação das demais chaves de job (2 espaços a partir de "jobs:").
+# =============================================================================
+
+# "name" é o nome que aparece na aba "Actions" do GitHub para identificar
+# essa pipeline entre as demais que o repositório possa ter.
+name: pipeline-jobs
+
+# -----------------------------------------------------------------------------
+# "on" define os GATILHOS (triggers/eventos) que fazem essa pipeline rodar.
+# Mesmo em um arquivo focado em JOBS, o "on" é obrigatório — sem ele o
+# GitHub não sabe quando disparar o workflow.
+# -----------------------------------------------------------------------------
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+    branches:
+      - main
+      - develop
+      - "feature/**"
+
+  push:
+    branches:
+      - main
+      - develop
+      - "feature/**"
+      - "refactor/**"
+    paths:
+      - "testes/*.sh"
+      - "**/*.js"
+    tags:
+      - "v1.*"
+
+  workflow_dispatch:
+    inputs:
+      ambiente:
+        description: "Ambiente para o qual o deploy será realizado"
+        required: true
+        default: "homologacao"
+        type: choice
+        options:
+          - homologacao
+          - producao
+
+# =============================================================================
+# "jobs" é onde definimos O QUE a pipeline efetivamente EXECUTA quando um dos
+# gatilhos acima é acionado. Cada job roda em uma máquina virtual (runner)
+# própria, isolada dos outros jobs, a menos que usemos "needs" para criar uma
+# ordem de execução (um job esperando o outro terminar).
+#
+# Pesquisa adicional (fontes):
+#   - Documentação oficial: https://docs.github.com/actions/using-jobs
+#   - GitHub Marketplace: https://github.com/marketplace?type=actions
+# =============================================================================
+jobs:
+
+  # ===========================================================================
+  # JOB 1: LINT (verificação de qualidade e padronização de código)
+  # ===========================================================================
+  # Utilidade: roda ANTES dos testes para "pegar" erros simples (identação,
+  # variáveis não usadas, ponto e vírgula faltando etc.) rapidamente, sem
+  # gastar tempo de execução com testes completos caso o código nem esteja
+  # dentro do padrão do time.
+  lint:
+    name: Lint e padronização de código
+    runs-on: ubuntu-latest
+    steps:
+      # "actions/checkout" é a Action mais usada em TODO workflow. Ela clona
+      # o código do repositório para dentro do runner — sem ela, o runner
+      # estaria vazio e nenhum outro passo teria acesso ao código.
+      - name: Baixar o código do repositório
+        uses: actions/checkout@v4
+
+      # Configura o Node.js na versão especificada, já habilitando cache
+      # automático de dependências (acelera builds futuros).
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"     # versão LTS mais estável atualmente
+          cache: "npm"            # cacheia a pasta node_modules entre execuções
+
+      # "npm ci" (Continuous Integration) é preferível ao "npm install" em
+      # pipelines porque instala exatamente as versões travadas no
+      # package-lock.json, garantindo builds reprodutíveis.
+      - name: Instalar dependências
+        run: npm ci
+
+      # Roda o linter (ex.: ESLint) configurado no projeto, detectando
+      # problemas de estilo e possíveis erros antes mesmo de testar.
+      - name: Executar o linter (ESLint)
+        run: npm run lint
+
+  # ===========================================================================
+  # JOB 2: TEST (testes automatizados com estratégia de matriz)
+  # ===========================================================================
+  # Utilidade: garante que o código funciona corretamente, executando os
+  # testes automatizados em MÚLTIPLAS versões do Node.js ao mesmo tempo
+  # (estratégia de matriz), simulando diferentes ambientes de execução.
+  test:
+    name: Testes automatizados
+
+    # "needs" cria uma DEPENDÊNCIA entre jobs: o job "test" só começa a
+    # rodar depois que o job "lint" terminar com SUCESSO.
+    needs: lint
+
+    runs-on: ubuntu-latest
+
+    # "strategy.matrix" permite rodar o MESMO job várias vezes, variando um
+    # ou mais parâmetros (aqui, a versão do Node.js). O GitHub cria
+    # automaticamente um job para cada valor da lista.
+    strategy:
+      # "fail-fast: false" garante que, se os testes falharem em UMA versão
+      # do Node, as outras versões continuam rodando até o fim.
+      fail-fast: false
+      matrix:
+        node-version: [18, 20, 22]
+
+    steps:
+      - name: Baixar o código do repositório
+        uses: actions/checkout@v4
+
+      # Usamos a variável da matriz (${{ matrix.node-version }}) para que
+      # este mesmo passo configure uma versão diferente do Node.js em cada
+      # job gerado pela matriz.
+      - name: Configurar Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: "npm"
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Executar testes com cobertura
+        run: npm test -- --coverage
+
+      # Action do Marketplace que envia o relatório de cobertura para o
+      # Codecov (https://github.com/marketplace/actions/codecov). Só roda
+      # uma vez (na versão 20), evitando enviar o relatório 3 vezes.
+      - name: Enviar relatório de cobertura para o Codecov
+        if: matrix.node-version == 20
+        uses: codecov/codecov-action@v4
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+
+  # ===========================================================================
+  # JOB 3: BUILD (empacotamento da aplicação)
+  # ===========================================================================
+  # Utilidade: gera os artefatos finais da aplicação (ex.: pasta "dist/"),
+  # prontos para serem publicados ou implantados em um ambiente.
+  build:
+    name: Build da aplicação
+
+    # Só builda se o lint E os testes passarem em TODAS as versões da matriz.
+    needs: [lint, test]
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Baixar o código do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Gerar build de produção
+        run: npm run build
+
+      # "actions/upload-artifact" salva os arquivos gerados no build como um
+      # ARTEFATO do workflow, para baixar depois ou reutilizar em outro job.
+      - name: Publicar artefato do build
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-arquivos
+          path: dist/
+
+  # ===========================================================================
+  # JOB 4: SECURITY (análise de segurança do código e das dependências)
+  # ===========================================================================
+  # Utilidade: verifica vulnerabilidades conhecidas nas bibliotecas usadas
+  # pelo projeto (supply chain security), prática cada vez mais exigida em
+  # pipelines modernas de CI/CD.
+  security:
+    name: Análise de segurança (dependências)
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar o código do repositório
+        uses: actions/checkout@v4
+
+      # "npm audit" verifica vulnerabilidades conhecidas nas dependências.
+      # "--audit-level=high" faz o job falhar só com vulnerabilidade alta
+      # ou crítica, evitando bloquear o pipeline por falsos positivos.
+      - name: Auditar dependências (npm audit)
+        run: npm audit --audit-level=high
+
+  # ===========================================================================
+  # JOB 5: DEPLOY (implantação em ambiente de produção/homologação)
+  # ===========================================================================
+  # Utilidade: publica a aplicação em um ambiente real. É o último elo da
+  # cadeia de Continuous Delivery/Deployment — só executa se TUDO antes deu
+  # certo (qualidade, testes, build e segurança).
+  deploy:
+    name: Deploy da aplicação
+    needs: [build, security]
+
+    # "if" condiciona a execução do job: aqui, o deploy só roda quando o
+    # push for feito na branch "main".
+    if: github.ref == 'refs/heads/main'
+
+    runs-on: ubuntu-latest
+
+    # "environment" vincula esse job a um Ambiente configurado nas
+    # configurações do repositório, permitindo exigir aprovação manual
+    # antes do deploy e guardar secrets específicos daquele ambiente.
+    environment: producao
+
+    steps:
+      # "actions/download-artifact" baixa o artefato gerado no job "build"
+      # para usá-lo aqui no deploy, sem precisar reconstruir do zero.
+      - name: Baixar artefato do build
+        uses: actions/download-artifact@v4
+        with:
+          name: build-arquivos
+          path: dist/
+
+      # Exemplo didático de deploy. Na prática, seria substituído por uma
+      # Action específica do provedor de hospedagem (Vercel, AWS, Azure,
+      # Netlify), disponível no GitHub Marketplace.
+      - name: Publicar aplicação
+        run: echo "Deploy realizado com sucesso para o ambiente de producao"
+
+# =============================================================================
+# RESUMO DO FLUXO DE JOBS (ordem de execução via "needs"):
+#
+#   lint  -->  test (matriz: Node 18/20/22)  -->  build  -->  deploy
+#         \-->  security ---------------------------/
+#
+# - lint:      valida padrão/qualidade do código (primeiro filtro, rápido).
+# - test:      garante que o código funciona em múltiplas versões do Node.
+# - security:  verifica vulnerabilidades nas dependências (roda em paralelo
+#              ao "test", pois ambos dependem apenas do "lint").
+# - build:     gera os artefatos finais da aplicação.
+# - deploy:    implanta em produção, somente na branch "main" e somente se
+#              todos os jobs anteriores tiverem sucesso.
+# =============================================================================
